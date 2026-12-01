@@ -50,12 +50,13 @@ module idex_reg(
 always @(posedge clk or posedge reset)
 begin
 
-    if(reset || flush)
+    // Asynchronous reset
+    if(reset)
     begin
         reg_write_out <= 0;
         mem_read_out  <= 0;
         mem_write_out <= 0;
-        mem_to_reg_out<= 0;
+        mem_to_reg_out <= 0;
         alu_src_out   <= 0;
         branch_out    <= 0;
         alu_op_out    <= 0;
@@ -73,13 +74,37 @@ begin
         funct7_out    <= 0;
     end
 
+    // Synchronous flush
+    else if(flush)
+    begin
+        reg_write_out <= 0;
+        mem_read_out  <= 0;
+        mem_write_out <= 0;
+        mem_to_reg_out <= 0;
+        alu_src_out   <= 0;
+        branch_out    <= 0;
+        alu_op_out    <= 0;
+
+        pc_out        <= 0;
+        rs1_data_out  <= 0;
+        rs2_data_out  <= 0;
+        imm_out       <= 0;
+
+        rs1_out       <= 0;
+        rs2_out       <= 0;
+        rd_out        <= 0;
+
+        funct3_out    <= 0;
+        funct7_out    <= 0;
+    end
+
+    // Normal pipeline operation
     else
     begin
-
         reg_write_out <= reg_write_in;
         mem_read_out  <= mem_read_in;
         mem_write_out <= mem_write_in;
-        mem_to_reg_out<= mem_to_reg_in;
+        mem_to_reg_out <= mem_to_reg_in;
         alu_src_out   <= alu_src_in;
         branch_out    <= branch_in;
         alu_op_out    <= alu_op_in;
@@ -95,7 +120,6 @@ begin
 
         funct3_out    <= funct3_in;
         funct7_out    <= funct7_in;
-
     end
 
 end
