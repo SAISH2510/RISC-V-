@@ -1,16 +1,158 @@
 module riscv_pipeline_cpu(
+
     input clk,
-    input reset
+    input reset,
+
+    // Debug outputs
+    output wire [31:0] debug_pc,
+    output wire [31:0] debug_instruction,
+    output wire [31:0] debug_alu_result,
+    output wire [31:0] debug_writeback_data,
+    output wire [4:0]  debug_writeback_rd,
+    output wire        debug_reg_write,
+    output wire        debug_mem_write,
+    output wire [31:0] debug_mem_address,
+    output wire [31:0] debug_mem_write_data
+
 );
 
-//IF wires
+//====================================================
+// 1. ALL INTERNAL SIGNAL DECLARATIONS
+//====================================================
+
+// IF stage
 wire [31:0] pc_current;
 wire [31:0] pc_next;
 wire [31:0] instruction;
+wire [31:0] pc_plus4;
 
 wire pc_write;
 
-//PC
+// IF/ID
+wire [31:0] ifid_pc;
+wire [31:0] ifid_instr;
+
+wire ifid_write;
+wire ifid_flush;
+
+// Instruction fields
+wire [6:0] opcode;
+wire [4:0] rd;
+wire [2:0] funct3;
+wire [4:0] rs1;
+wire [4:0] rs2;
+wire [6:0] funct7;
+
+// Control unit
+wire reg_write;
+wire mem_read;
+wire mem_write;
+wire mem_to_reg;
+wire alu_src;
+wire branch;
+wire jump;
+
+wire [1:0] alu_op;
+
+// Register file
+wire [31:0] rs1_data;
+wire [31:0] rs2_data;
+
+// Immediate generator
+wire [31:0] immediate;
+
+// Hazard detection
+wire control_stall;
+
+// ID/EX control signals
+wire idex_reg_write;
+wire idex_mem_read;
+wire idex_mem_write;
+wire idex_mem_to_reg;
+wire idex_alu_src;
+wire idex_branch;
+
+wire [1:0] idex_alu_op;
+
+// ID/EX datapath signals
+wire [31:0] idex_pc;
+wire [31:0] idex_rs1_data;
+wire [31:0] idex_rs2_data;
+wire [31:0] idex_imm;
+
+wire [4:0] idex_rs1;
+wire [4:0] idex_rs2;
+wire [4:0] idex_rd;
+
+wire [2:0] idex_funct3;
+wire [6:0] idex_funct7;
+
+// Stall control
+wire stall_reg_write;
+wire stall_mem_read;
+wire stall_mem_write;
+wire stall_mem_to_reg;
+wire stall_alu_src;
+wire stall_branch;
+
+wire [1:0] stall_alu_op;
+
+// ALU control
+wire [3:0] alu_ctrl;
+
+// Forwarding
+wire [1:0] forwardA;
+wire [1:0] forwardB;
+
+// Forwarding mux
+wire [31:0] alu_in1;
+wire [31:0] alu_in2_pre;
+wire [31:0] alu_in2;
+
+// ALU
+wire [31:0] alu_result;
+wire zero;
+
+// Branch
+wire branch_taken;
+wire [31:0] branch_target;
+
+// Flush
+wire idex_flush;
+
+// EX/MEM
+wire exmem_reg_write;
+wire exmem_mem_read;
+wire exmem_mem_write;
+wire exmem_mem_to_reg;
+
+wire exmem_branch_taken;
+
+wire [31:0] exmem_alu_result;
+wire [31:0] exmem_write_data;
+
+wire [4:0] exmem_rd;
+
+// Data memory
+wire [31:0] mem_read_data;
+
+// MEM/WB
+wire memwb_reg_write;
+wire memwb_mem_to_reg;
+
+wire [31:0] memwb_mem_data;
+wire [31:0] memwb_alu_result;
+
+wire [4:0] memwb_rd;
+
+// Writeback
+wire [31:0] writeback_data;
+
+
+//====================================================
+// 2. INSTRUCTION FETCH STAGE
+//====================================================
+
 pc PC(
     .clk(clk),
     .reset(reset),
@@ -19,26 +161,17 @@ pc PC(
     .pc_out(pc_current)
 );
 
-//Instruction memory
-
 instruction_memory IMEM(
     .addr(pc_current),
     .instruction(instruction)
 );
 
-//PC+4
-
-wire [31:0] pc_plus4;
-
 assign pc_plus4 = pc_current + 32'd4;
 
-//IF/ID pipeline register
 
-wire [31:0] ifid_pc;
-wire [31:0] ifid_instr;
-
-wire ifid_write;
-wire ifid_flush;
+//====================================================
+// 3. IF/ID PIPELINE REGISTER
+//====================================================
 
 ifid_reg IFID(
     .clk(clk),
@@ -54,14 +187,10 @@ ifid_reg IFID(
     .instr_out(ifid_instr)
 );
 
-//Instruction fields
 
-wire [6:0] opcode;
-wire [4:0] rd;
-wire [2:0] funct3;
-wire [4:0] rs1;
-wire [4:0] rs2;
-wire [6:0] funct7;
+//====================================================
+// 4. INSTRUCTION DECODING
+//====================================================
 
 assign opcode = ifid_instr[6:0];
 assign rd     = ifid_instr[11:7];
@@ -70,16 +199,10 @@ assign rs1    = ifid_instr[19:15];
 assign rs2    = ifid_instr[24:20];
 assign funct7 = ifid_instr[31:25];
 
-//control unit
-wire reg_write;
-wire mem_read;
-wire mem_write;
-wire mem_to_reg;
-wire alu_src;
-wire branch;
-wire jump;
 
-wire [1:0] alu_op;
+//====================================================
+// 5. CONTROL UNIT
+//====================================================
 
 control_unit CU(
     .opcode(opcode),
@@ -96,12 +219,13 @@ control_unit CU(
 
     .alu_op(alu_op)
 );
-// register file
-wire [31:0] rs1_data;
-wire [31:0] rs2_data;
+
+
+//====================================================
+// 6. REGISTER FILE
+//====================================================
 
 register_file RF(
-
     .clk(clk),
 
     .reg_write(memwb_reg_write),
@@ -116,18 +240,23 @@ register_file RF(
     .read_data1(rs1_data),
     .read_data2(rs2_data)
 );
-//immediate generator
-wire [31:0] immediate;
+
+
+//====================================================
+// 7. IMMEDIATE GENERATOR
+//====================================================
 
 imm_gen IMMGEN(
     .instruction(ifid_instr),
     .imm_out(immediate)
 );
-//hazard detection unit
-wire control_stall;
+
+
+//====================================================
+// 8. HAZARD DETECTION UNIT
+//====================================================
 
 hazard_detection_unit HDU(
-
     .idex_memread(idex_mem_read),
     .idex_rd(idex_rd),
 
@@ -139,50 +268,26 @@ hazard_detection_unit HDU(
 
     .control_stall(control_stall)
 );
-//ID/EX output wires
-// ID/EX Outputs
 
-wire idex_reg_write;
-wire idex_mem_read;
-wire idex_mem_write;
-wire idex_mem_to_reg;
-wire idex_alu_src;
-wire idex_branch;
 
-wire [1:0] idex_alu_op;
+//====================================================
+// 9. STALL CONTROL
+//====================================================
 
-wire [31:0] idex_pc;
-wire [31:0] idex_rs1_data;
-wire [31:0] idex_rs2_data;
-wire [31:0] idex_imm;
+assign stall_reg_write  = control_stall ? 1'b0 : reg_write;
+assign stall_mem_read   = control_stall ? 1'b0 : mem_read;
+assign stall_mem_write  = control_stall ? 1'b0 : mem_write;
+assign stall_mem_to_reg = control_stall ? 1'b0 : mem_to_reg;
+assign stall_alu_src    = control_stall ? 1'b0 : alu_src;
+assign stall_branch     = control_stall ? 1'b0 : branch;
+assign stall_alu_op     = control_stall ? 2'b00 : alu_op;
 
-wire [4:0] idex_rs1;
-wire [4:0] idex_rs2;
-wire [4:0] idex_rd;
 
-wire [2:0] idex_funct3;
-wire [6:0] idex_funct7;
-//ID/EX reg instantiation
-
-wire stall_reg_write;
-wire stall_mem_read;
-wire stall_mem_write;
-wire stall_mem_to_reg;
-wire stall_alu_src;
-wire stall_branch;
-
-wire [1:0] stall_alu_op;
-
-assign stall_reg_write = control_stall ? 1'b0 : reg_write;
-assign stall_mem_read  = control_stall ? 1'b0 : mem_read;
-assign stall_mem_write = control_stall ? 1'b0 : mem_write;
-assign stall_mem_to_reg= control_stall ? 1'b0 : mem_to_reg;
-assign stall_alu_src   = control_stall ? 1'b0 : alu_src;
-assign stall_branch    = control_stall ? 1'b0 : branch;
-assign stall_alu_op    = control_stall ? 2'b00 : alu_op;
+//====================================================
+// 10. ID/EX PIPELINE REGISTER
+//====================================================
 
 idex_reg IDEX(
-
     .clk(clk),
     .reset(reset),
     .flush(idex_flush | control_stall),
@@ -228,23 +333,25 @@ idex_reg IDEX(
     .funct3_out(idex_funct3),
     .funct7_out(idex_funct7)
 );
-//alu control
-wire [3:0] alu_ctrl;
+
+
+//====================================================
+// 11. ALU CONTROL
+//====================================================
 
 alu_control ALUCTRL(
-
     .alu_op(idex_alu_op),
-
     .funct3(idex_funct3),
     .funct7(idex_funct7),
-
     .alu_ctrl(alu_ctrl)
 );
-//forwarding unit
-wire [1:0] forwardA;
-wire [1:0] forwardB;
-forwarding_unit FU(
 
+
+//====================================================
+// 12. FORWARDING UNIT
+//====================================================
+
+forwarding_unit FU(
     .idex_rs1(idex_rs1),
     .idex_rs2(idex_rs2),
 
@@ -257,11 +364,13 @@ forwarding_unit FU(
     .forwardA(forwardA),
     .forwardB(forwardB)
 );
-//forwarding muxes
-wire [31:0] alu_in1;
-wire [31:0] alu_in2_pre;
-forward_mux FMUX_A(
 
+
+//====================================================
+// 13. FORWARDING MULTIPLEXERS
+//====================================================
+
+forward_mux FMUX_A(
     .reg_data(idex_rs1_data),
     .exmem_data(exmem_alu_result),
     .memwb_data(writeback_data),
@@ -270,8 +379,8 @@ forward_mux FMUX_A(
 
     .out(alu_in1)
 );
-forward_mux FMUX_B(
 
+forward_mux FMUX_B(
     .reg_data(idex_rs2_data),
     .exmem_data(exmem_alu_result),
     .memwb_data(writeback_data),
@@ -280,18 +389,21 @@ forward_mux FMUX_B(
 
     .out(alu_in2_pre)
 );
- //alu source mux
-wire [31:0] alu_in2;
+
+
+//====================================================
+// 14. ALU SOURCE MULTIPLEXER
+//====================================================
 
 assign alu_in2 =
-        (idex_alu_src)
-        ? idex_imm
-        : alu_in2_pre;
-//alu
-wire [31:0] alu_result;
-wire zero;
-alu ALU(
+       idex_alu_src ? idex_imm : alu_in2_pre;
 
+
+//====================================================
+// 15. ALU
+//====================================================
+
+alu ALU(
     .a(alu_in1),
     .b(alu_in2),
 
@@ -301,10 +413,12 @@ alu ALU(
     .zero(zero)
 );
 
-//branch unit
-wire branch_taken;
-branch_unit BRANCH(
 
+//====================================================
+// 16. BRANCH UNIT
+//====================================================
+
+branch_unit BRANCH(
     .rs1_data(alu_in1),
     .rs2_data(alu_in2_pre),
 
@@ -312,47 +426,37 @@ branch_unit BRANCH(
 
     .branch_taken(branch_taken)
 );
-//branch adress
-wire [31:0] branch_target;
 
-assign branch_target =
-       idex_pc + idex_imm;
-//flush unit
-wire idex_flush;
+assign branch_target = idex_pc + idex_imm;
+
+
+//====================================================
+// 17. FLUSH UNIT
+//====================================================
+
 flush_unit FLUSH(
-
     .branch_taken(branch_taken),
 
     .ifid_flush(ifid_flush),
     .idex_flush(idex_flush)
 );
-//Next pc logic
+
+
+//====================================================
+// 18. NEXT PC LOGIC
+//====================================================
+
 assign pc_next =
        (idex_branch && branch_taken)
        ? branch_target
        : pc_plus4;
 
 
-//.............................
-
-// EX/MEM wires
-
-wire exmem_reg_write;
-wire exmem_mem_read;
-wire exmem_mem_write;
-wire exmem_mem_to_reg;
-
-wire exmem_branch_taken;
-
-wire [31:0] exmem_alu_result;
-wire [31:0] exmem_write_data;
-
-wire [4:0] exmem_rd;
-
-//Instantiate EX/MEM register:
+//====================================================
+// 19. EX/MEM PIPELINE REGISTER
+//====================================================
 
 exmem_reg EXMEM(
-
     .clk(clk),
     .reset(reset),
 
@@ -379,13 +483,14 @@ exmem_reg EXMEM(
     .write_data_out(exmem_write_data),
 
     .rd_out(exmem_rd)
-
 );
-// data memory
-wire [31:0] mem_read_data;
+
+
+//====================================================
+// 20. DATA MEMORY
+//====================================================
 
 data_memory DMEM(
-
     .clk(clk),
 
     .mem_read(exmem_mem_read),
@@ -396,19 +501,14 @@ data_memory DMEM(
     .write_data(exmem_write_data),
 
     .read_data(mem_read_data)
-
 );
-//MEM/WB Wires
-wire memwb_reg_write;
-wire memwb_mem_to_reg;
 
-wire [31:0] memwb_mem_data;
-wire [31:0] memwb_alu_result;
 
-wire [4:0] memwb_rd;
-//MEM/WB Register
+//====================================================
+// 21. MEM/WB PIPELINE REGISTER
+//====================================================
+
 memwb_reg MEMWB(
-
     .clk(clk),
     .reset(reset),
 
@@ -427,16 +527,40 @@ memwb_reg MEMWB(
     .alu_result_out(memwb_alu_result),
 
     .rd_out(memwb_rd)
-
 );
-//Writeback MUX
-wire [31:0] writeback_data;
+
+
+//====================================================
+// 22. WRITEBACK MULTIPLEXER
+//====================================================
 
 assign writeback_data =
-       (memwb_mem_to_reg)
+       memwb_mem_to_reg
        ? memwb_mem_data
        : memwb_alu_result;
 
+
+//====================================================
+// 23. DEBUG OUTPUT ASSIGNMENTS
+//====================================================
+
+assign debug_pc = pc_current;
+
+assign debug_instruction = ifid_instr;
+
+assign debug_alu_result = alu_result;
+
+assign debug_writeback_data = writeback_data;
+
+assign debug_writeback_rd = memwb_rd;
+
+assign debug_reg_write = memwb_reg_write;
+
+assign debug_mem_write = exmem_mem_write;
+
+assign debug_mem_address = exmem_alu_result;
+
+assign debug_mem_write_data = exmem_write_data;
 
 
 endmodule
